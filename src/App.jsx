@@ -1,4 +1,82 @@
 import { useEffect, useState } from "react";
+import { ethers } from "ethers";
+
+// =========================
+// ⛓️ BLOCKCHAIN AUDIT
+// =========================
+
+const AUDIT_CONTRACT_ADDRESS = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+
+const AUDIT_ABI = [
+  "function log(string action, bytes32 fileIdHash)",
+  "event AuditEvent(address indexed actor, string action, bytes32 fileIdHash, uint256 timestamp)"
+];
+
+
+async function logAuditEvent(action, encryptedFileName) {
+  const { signer } = await connectToLocalBlockchain();
+
+  const contract = new ethers.Contract(
+    AUDIT_CONTRACT_ADDRESS,
+    AUDIT_ABI,
+    signer
+  );
+
+  const fileIdHash = ethers.keccak256(
+    ethers.toUtf8Bytes(encryptedFileName)
+  );
+
+  const tx = await contract.log(action, fileIdHash);
+  await tx.wait();
+
+  console.log("⛓️ Audit event logged:", action, fileIdHash);
+}
+
+export async function connectToLocalBlockchain() {
+  const provider = new ethers.JsonRpcProvider("http://127.0.0.1:8545");
+
+  // Hardhat / Anvil default account #0 (DEV ONLY)
+  const signer = new ethers.Wallet(
+    "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+    provider
+  );
+
+  const address = await signer.getAddress();
+  const balance = await provider.getBalance(address);
+
+  console.log("✅ Local signer address:", address);
+  console.log("💰 Balance (ETH):", ethers.formatEther(balance));
+
+  return {
+    provider,
+    signer,
+    address,
+    balance: ethers.formatEther(balance)
+  };
+}
+
+async function readAuditLogs() {
+  const provider = new ethers.JsonRpcProvider("http://127.0.0.1:8545");
+
+  const contract = new ethers.Contract(
+    AUDIT_CONTRACT_ADDRESS,
+    AUDIT_ABI,
+    provider
+  );
+
+  const filter = contract.filters.AuditEvent();
+  const logs = await contract.queryFilter(filter, 0, "latest");
+
+  return logs.map(log => ({
+    actor: log.args.actor,
+    action: log.args.action,
+    fileIdHash: log.args.fileIdHash,
+    timestamp: new Date(
+      Number(log.args.timestamp) * 1000
+    ).toLocaleString()
+  }));
+}
+
 
 /* =========================
    🔐 CRYPTO
@@ -153,6 +231,11 @@ export default function App() {
   const [tokenClient, setTokenClient] = useState(null);
   const [driveFiles, setDriveFiles] = useState([]);
   const [selectedFile, setSelectedFile] = useState(null);
+const [auditLogs, setAuditLogs] = useState([]);
+const handleViewAuditLogs = async () => {
+  const logs = await readAuditLogs();
+  setAuditLogs(logs);
+};
 
   // Load Google Identity Services
   useEffect(() => {
@@ -172,27 +255,44 @@ export default function App() {
   }, []);
 
   const signIn = () => tokenClient?.requestAccessToken();
+    
+  const handleConnect = async () => {
+  try {
+    const { address, balance } = await connectToLocalBlockchain();
+    console.log("Ready to use blockchain", address, balance);
+  } catch (err) {
+    console.error(err.message);
+  }
+};
 
-  const handleUpload = async () => {
-    const encrypted = await encryptFile(file, password);
-    await uploadToDrive(encrypted, file.name + ".enc", token);
-    alert("Uploaded!");
-  };
+
+const handleUpload = async () => {
+  const encryptedFileName = file.name + ".enc";
+
+  const encrypted = await encryptFile(file, password);
+  await uploadToDrive(encrypted, encryptedFileName, token);
+
+  await logAuditEvent("UPLOAD", encryptedFileName);
+
+  alert("Uploaded!");
+};
 
   const fetchFiles = async () => {
     const files = await listEncFiles(token);
     setDriveFiles(files);
   };
 
-  const handleDecrypt = async () => {
-    const encBlob = await downloadFile(selectedFile.id, token);
-    const decrypted = await decryptBlob(encBlob, password);
+const handleDecrypt = async () => {
+  const encBlob = await downloadFile(selectedFile.id, token);
+  const decrypted = await decryptBlob(encBlob, password);
 
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([decrypted]));
-    a.download = selectedFile.name.replace(".enc", "");
-    a.click();
-  };
+  await logAuditEvent("DECRYPT", selectedFile.name);
+
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([decrypted]));
+  a.download = selectedFile.name.replace(".enc", "");
+  a.click();
+};
 
   return (
     <div style={{ padding: 20 }}>
@@ -241,6 +341,39 @@ export default function App() {
           </button>
         </>
       )}
+<button onClick={handleViewAuditLogs}>
+  View Audit Logs
+</button>
+{auditLogs.length > 0 && (
+  <>
+    <hr />
+    <h3>⛓️ Audit Logs</h3>
+
+    <table border="1" cellPadding="6">
+      <thead>
+        <tr>
+          <th>Actor</th>
+          <th>Action</th>
+          <th>File Hash</th>
+          <th>Timestamp</th>
+        </tr>
+      </thead>
+      <tbody>
+        {auditLogs.map((log, i) => (
+          <tr key={i}>
+            <td>{log.actor}</td>
+            <td>{log.action}</td>
+            <td style={{ fontFamily: "monospace" }}>
+              {log.fileIdHash.slice(0, 10)}…
+            </td>
+            <td>{log.timestamp}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </>
+)}
+
     </div>
   );
 }
