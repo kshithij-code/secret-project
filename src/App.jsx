@@ -1,101 +1,13 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 
-const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
-
-function App() {
-  const [file, setFile] = useState(null);
-  const [password, setPassword] = useState("");
-  const [accessToken, setAccessToken] = useState(null);
-  const [tokenClient, setTokenClient] = useState(null);
-  console.log(CLIENT_ID)
-  // Init Google OAuth
-
-useEffect(() => {
-  const interval = setInterval(() => {
-    if (window.google && window.google.accounts) {
-      console.log("✅ Google Identity Services loaded");
-
-      const client = window.google.accounts.oauth2.initTokenClient({
-        client_id: import.meta.env.VITE_GOOGLE_CLIENT_ID,
-        scope: "https://www.googleapis.com/auth/drive.file",
-        callback: (tokenResponse) => {
-          console.log("✅ OAuth token received");
-          setAccessToken(tokenResponse.access_token);
-        }
-      });
-
-      setTokenClient(client);
-      clearInterval(interval);
-    }
-  }, 100);
-
-  return () => clearInterval(interval);
-}, []);
-  const requestToken = () => {
-    if (!tokenClient) {
-      console.error("❌ Token client not ready");
-      return;
-    }
-    console.log("🔐 Requesting Google access token");
-    tokenClient.requestAccessToken();
-  };
-
-  const handleUpload = async () => {
-    if (!file || !password || !accessToken) {
-      console.warn("⚠️ Missing file, password, or access token");
-      return;
-    }
-
-    console.log("📂 File selected:", file.name);
-
-    const { encryptedData } = await encryptFile(file, password);
-
-    await uploadToDrive(
-      encryptedData,
-      file.name + ".enc",
-      accessToken
-    );
-
-    console.log("🎉 Upload complete");
-  };
-
-  return (
-    <div style={{ padding: 20 }}>
-      <h2>Encrypted Drive Upload</h2>
-
-      <input type="file" onChange={e => setFile(e.target.files[0])} />
-      <br /><br />
-
-      <input
-        type="password"
-        placeholder="Encryption password"
-        value={password}
-        onChange={e => setPassword(e.target.value)}
-      />
-      <br /><br />
-
-      <button onClick={requestToken}>
-        Sign in to Google
-      </button>
-
-      <br /><br />
-
-      <button onClick={handleUpload} disabled={!accessToken}>
-        Encrypt & Upload
-      </button>
-    </div>
-  );
-}
+/* =========================
+   🔐 CRYPTO
+========================= */
 
 async function encryptFile(file, password) {
-  console.log("🔐 Starting encryption");
-
   const encoder = new TextEncoder();
-  const fileData = await file.arrayBuffer();
+  const data = await file.arrayBuffer();
 
-  console.log("📦 File read into memory");
-
-  // Derive key from password
   const baseKey = await crypto.subtle.importKey(
     "raw",
     encoder.encode(password),
@@ -108,71 +20,228 @@ async function encryptFile(file, password) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
 
   const key = await crypto.subtle.deriveKey(
-    {
-      name: "PBKDF2",
-      salt,
-      iterations: 100000,
-      hash: "SHA-256"
-    },
+    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
     baseKey,
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt"]
   );
 
-  console.log("🔑 Encryption key derived");
-
   const encrypted = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv },
     key,
-    fileData
+    data
   );
 
-  console.log("✅ File encrypted");
+  const combined = new Uint8Array(
+    salt.length + iv.length + encrypted.byteLength
+  );
+  combined.set(salt, 0);
+  combined.set(iv, salt.length);
+  combined.set(new Uint8Array(encrypted), salt.length + iv.length);
 
-  return {
-    encryptedData: new Blob([encrypted]),
-    iv,
-    salt
-  };
+  return new Blob([combined]);
 }
 
+async function decryptBlob(blob, password) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
 
-async function uploadToDrive(encryptedBlob, filename, accessToken) {
-  console.log("☁️ Uploading encrypted file to Google Drive");
+  const salt = bytes.slice(0, 16);
+  const iv = bytes.slice(16, 28);
+  const encryptedData = bytes.slice(28);
 
-  const metadata = {
-    name: filename,
-    mimeType: "application/octet-stream"
-  };
-
-  const form = new FormData();
-  form.append(
-    "metadata",
-    new Blob([JSON.stringify(metadata)], { type: "application/json" })
+  const encoder = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveKey"]
   );
-  form.append("file", encryptedBlob);
 
-  const res = await fetch(
-    "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
+    baseKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["decrypt"]
+  );
+
+  return crypto.subtle.decrypt(
+    { name: "AES-GCM", iv },
+    key,
+    encryptedData
+  );
+}
+
+/* =========================
+   ☁️ GOOGLE DRIVE
+========================= */
+
+async function uploadToDrive(blob, filename, token) {
+  console.log("☁️ Creating file metadata");
+
+  // Step 1: Create file with name
+  const metaRes = await fetch(
+    "https://www.googleapis.com/drive/v3/files",
     {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${accessToken}`
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json"
       },
-      body: form
+      body: JSON.stringify({
+        name: filename,
+        mimeType: "application/octet-stream"
+      })
     }
   );
 
-  if (!res.ok) {
-    console.error("❌ Upload failed");
-    throw new Error("Upload failed");
-  }
+  if (!metaRes.ok) throw new Error("Metadata creation failed");
 
-  console.log("🚀 Upload successful");
-  return res.json();
+  const { id } = await metaRes.json();
+
+  console.log("📎 File created with ID:", id);
+
+  // Step 2: Upload encrypted bytes
+  const uploadRes = await fetch(
+    `https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`,
+    {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/octet-stream"
+      },
+      body: blob
+    }
+  );
+
+  if (!uploadRes.ok) throw new Error("File upload failed");
+
+  console.log("🚀 Encrypted file uploaded as", filename);
 }
 
 
-export default App;
+async function listEncFiles(token) {
+  const res = await fetch(
+    "https://www.googleapis.com/drive/v3/files?q=name contains '.enc'&fields=files(id,name)",
+    {
+      headers: { Authorization: `Bearer ${token}` }
+    }
+  );
+  return (await res.json()).files;
+}
+
+async function downloadFile(fileId, token) {
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
+    {
+      headers: { Authorization: `Bearer ${token}` }
+    }
+  );
+  return res.blob();
+}
+
+/* =========================
+   ⚛️ APP
+========================= */
+
+export default function App() {
+  const [file, setFile] = useState(null);
+  const [password, setPassword] = useState("");
+  const [token, setToken] = useState(null);
+  const [tokenClient, setTokenClient] = useState(null);
+  const [driveFiles, setDriveFiles] = useState([]);
+  const [selectedFile, setSelectedFile] = useState(null);
+
+  // Load Google Identity Services
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (window.google?.accounts) {
+        const client =
+          window.google.accounts.oauth2.initTokenClient({
+            client_id: import.meta.env.VITE_GOOGLE_CLIENT_ID,
+            scope: "https://www.googleapis.com/auth/drive.file",
+            callback: (res) => setToken(res.access_token)
+          });
+        setTokenClient(client);
+        clearInterval(interval);
+      }
+    }, 100);
+    return () => clearInterval(interval);
+  }, []);
+
+  const signIn = () => tokenClient?.requestAccessToken();
+
+  const handleUpload = async () => {
+    const encrypted = await encryptFile(file, password);
+    await uploadToDrive(encrypted, file.name + ".enc", token);
+    alert("Uploaded!");
+  };
+
+  const fetchFiles = async () => {
+    const files = await listEncFiles(token);
+    setDriveFiles(files);
+  };
+
+  const handleDecrypt = async () => {
+    const encBlob = await downloadFile(selectedFile.id, token);
+    const decrypted = await decryptBlob(encBlob, password);
+
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([decrypted]));
+    a.download = selectedFile.name.replace(".enc", "");
+    a.click();
+  };
+
+  return (
+    <div style={{ padding: 20 }}>
+      <h2>🔐 Encrypted Drive Vault</h2>
+
+      <button onClick={signIn}>Sign in to Google</button>
+
+      <hr />
+
+      <h3>⬆️ Upload & Encrypt</h3>
+      <input type="file" onChange={e => setFile(e.target.files[0])} />
+      <input
+        type="password"
+        placeholder="Password"
+        onChange={e => setPassword(e.target.value)}
+      />
+      <button onClick={handleUpload} disabled={!token}>
+        Encrypt & Upload
+      </button>
+
+      <hr />
+
+      <h3>📂 Encrypted Files in Drive</h3>
+      <button onClick={fetchFiles}>Refresh List</button>
+
+      <ul>
+        {driveFiles.map(f => (
+          <li key={f.id}>
+            <button onClick={() => setSelectedFile(f)}>
+              {f.name}
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      {selectedFile && (
+        <>
+          <h4>🔓 Decrypt: {selectedFile.name}</h4>
+          <input
+            type="password"
+            placeholder="Password"
+            onChange={e => setPassword(e.target.value)}
+          />
+          <button onClick={handleDecrypt}>
+            Decrypt & Download
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 
