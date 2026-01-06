@@ -1,16 +1,56 @@
-# React + Vite
+# 🔐 Encrypted Drive Vault with Blockchain Audit
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A **client-side encrypted file vault** that uploads encrypted files to **Google Drive** and records **immutable audit logs on a local blockchain**.
 
-Currently, two official plugins are available:
+- 🔐 Encryption happens **entirely in the browser**
+- ☁️ Files are stored **encrypted** on Google Drive
+- ⛓️ Upload & decrypt actions are logged on a **local Ethereum chain**
+- ❌ No backend
+- ❌ No browser wallet required (dev mode)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+---
 
-## React Compiler
+## ✨ Features
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- Client-side AES-GCM encryption (password-based)
+- Encrypted files stored as `.enc` on Google Drive
+- Local blockchain audit logs (`UPLOAD`, `DECRYPT`)
+- Audit logs displayed directly in the UI
+- Zero-knowledge design (no passwords or file contents logged)
 
-## Expanding the ESLint configuration
+---
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## 🧱 Tech Stack
+
+- **Frontend:** React (Vite)
+- **Crypto:** Web Crypto API
+- **Storage:** Google Drive API
+- **Blockchain:** Local Ethereum node (Hardhat / Anvil)
+- **Blockchain SDK:** ethers.js v6
+
+---
+
+## 📦 Prerequisites
+
+Make sure you have:
+
+- Node.js **18+**
+- npm
+- A Google Cloud project with:
+  - OAuth Client ID
+  - Google Drive API enabled
+
+---
+
+## 🔑 Google Setup
+
+1. Go to **Google Cloud Console**
+2. Enable **Google Drive API**
+3. Create an **OAuth 2.0 Client ID**
+4. Add this to your `.env` file:
+
+```env
+VITE_GOOGLE_CLIENT_ID=YOUR_CLIENT_ID_HERE
+
+
+for blockchain see audit-chain
